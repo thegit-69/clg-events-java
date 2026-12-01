@@ -44,9 +44,6 @@ export const APPROVAL_STATUS = {
   REJECTED: 'REJECTED',
 }
 
-export const SUPER_ADMIN_EMAIL =
-  import.meta.env.VITE_SUPER_ADMIN_EMAIL || 'cdasarath2006@gmail.com'
-
 export const EVENT_MODE = {
   OFFLINE: 'OFFLINE',
   ONLINE: 'ONLINE',

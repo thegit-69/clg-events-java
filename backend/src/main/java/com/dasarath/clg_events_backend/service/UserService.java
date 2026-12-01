@@ -6,26 +6,69 @@ import com.dasarath.clg_events_backend.enums.Role;
 import com.dasarath.clg_events_backend.repository.UserRepository;
 import com.dasarath.clg_events_backend.security.SecurityUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class UserService {
 
     private final UserRepository userRepository;
-    private final String superAdminEmail;
+    private final Set<String> superAdminEmails;
 
     public UserService(
             UserRepository userRepository,
-            @Value("${app.admin.super-admin-email:cdasarath2006@gmail.com}") String superAdminEmail
+            @Value("${app.admin.super-admin-emails:${app.admin.super-admin-email:cdasarath2006@gmail.com}}") String superAdminEmailsRaw
     ) {
         this.userRepository = userRepository;
-        this.superAdminEmail = superAdminEmail != null ? superAdminEmail.trim() : "cdasarath2006@gmail.com";
+        this.superAdminEmails = parseSuperAdminEmails(superAdminEmailsRaw);
+    }
+
+    private static Set<String> parseSuperAdminEmails(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        return Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(s -> s.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * Reconcile database SUPER_ADMIN roles with the configured allowlist at startup
+     * so notifications and admin queries reflect removed/added emails before next login.
+     */
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional
+    public void reconcileSuperAdminRolesOnStartup() {
+        List<User> currentSuperAdmins = userRepository.findByRole(Role.SUPER_ADMIN);
+        for (User admin : currentSuperAdmins) {
+            if (!isSuperAdminEmail(admin.getEmail())) {
+                admin.setRole(Role.STUDENT);
+                admin.setUpdatedAt(Instant.now());
+                userRepository.save(admin);
+            }
+        }
+        for (String email : superAdminEmails) {
+            userRepository.findByEmailIgnoreCase(email).ifPresent(user -> {
+                if (user.getRole() != Role.SUPER_ADMIN) {
+                    user.setRole(Role.SUPER_ADMIN);
+                    user.setUpdatedAt(Instant.now());
+                    userRepository.save(user);
+                }
+            });
+        }
     }
 
     /**
@@ -49,29 +92,16 @@ public class UserService {
         Role role = isSuperAdminEmail(email) ? Role.SUPER_ADMIN : Role.STUDENT;
 
         Optional<User> existingUserOpt = userRepository.findById(userId);
-        User user;
-
         if (existingUserOpt.isPresent()) {
-            user = existingUserOpt.get();
-            user.setEmail(email);
-            if (name != null && !name.isBlank()) {
-                user.setDisplayName(name);
-            }
-            if (image != null && !image.isBlank()) {
-                user.setPhotoUrl(image);
-            }
-            if (isSuperAdminEmail(email)) {
-                user.setRole(Role.SUPER_ADMIN);
-            }
-            user.setUpdatedAt(Instant.now());
-            return userRepository.save(user);
+            return syncExistingUser(existingUserOpt.get(), email, name, image);
         }
 
         // Check if user exists by email with a different ID (e.g. from initial seed data)
-        Optional<User> userByEmailOpt = userRepository.findByEmail(email);
+        Optional<User> userByEmailOpt = userRepository.findByEmailIgnoreCase(email);
         if (userByEmailOpt.isPresent()) {
             User existing = userByEmailOpt.get();
             String oldId = existing.getId();
+            User user;
             if (!oldId.equals(userId)) {
                 // Safely update user ID in database via native SQL to prevent Hibernate identifier mutation error
                 userRepository.updateUserId(oldId, userId);
@@ -79,21 +109,27 @@ public class UserService {
             } else {
                 user = existing;
             }
-            user.setEmail(email);
-            if (name != null && !name.isBlank()) {
-                user.setDisplayName(name);
-            }
-            if (image != null && !image.isBlank()) {
-                user.setPhotoUrl(image);
-            }
-            if (isSuperAdminEmail(email)) {
-                user.setRole(Role.SUPER_ADMIN);
-            }
-            user.setUpdatedAt(Instant.now());
-            return userRepository.save(user);
+            return syncExistingUser(user, email, name, image);
         }
 
-        user = new User(userId, email, name, image, role);
+        User user = new User(userId, email, name, image, role);
+        return userRepository.save(user);
+    }
+
+    private User syncExistingUser(User user, String email, String name, String image) {
+        user.setEmail(email);
+        if (name != null && !name.isBlank()) {
+            user.setDisplayName(name);
+        }
+        if (image != null && !image.isBlank()) {
+            user.setPhotoUrl(image);
+        }
+        if (isSuperAdminEmail(email)) {
+            user.setRole(Role.SUPER_ADMIN);
+        } else if (user.getRole() == Role.SUPER_ADMIN) {
+            user.setRole(Role.STUDENT);
+        }
+        user.setUpdatedAt(Instant.now());
         return userRepository.save(user);
     }
 
@@ -147,8 +183,10 @@ public class UserService {
     }
 
     public boolean isSuperAdminEmail(String email) {
-        if (email == null || superAdminEmail.isBlank()) return false;
-        return email.equalsIgnoreCase(superAdminEmail);
+        if (email == null || email.isBlank() || superAdminEmails.isEmpty()) {
+            return false;
+        }
+        return superAdminEmails.contains(email.trim().toLowerCase(Locale.ROOT));
     }
 
     @Transactional(readOnly = true)

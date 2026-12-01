@@ -3,6 +3,7 @@ import { FcGoogle } from 'react-icons/fc'
 import Modal from './ui/Modal'
 import useAuthStore from '../store/authStore'
 import { signInWithGoogle } from '../services/authService'
+import api from '../services/api'
 import toast from 'react-hot-toast'
 
 export default function AuthModal({ isOpen, onClose }) {
@@ -21,13 +22,18 @@ export default function AuthModal({ isOpen, onClose }) {
       }
       if (res?.data?.user) {
         const rawUser = res.data.user
-        const role = rawUser.email === 'cdasarath2006@gmail.com' ? 'super-admin' : 'user'
+        let profile = null
+        try {
+          profile = await api.get('/auth/me')
+        } catch (err) {
+          console.warn('Failed to fetch user profile/role from backend:', err)
+        }
         const user = {
-          uid: rawUser.id || rawUser.sub,
-          displayName: rawUser.name || rawUser.displayName || rawUser.email.split('@')[0],
-          email: rawUser.email,
-          photoURL: rawUser.image || rawUser.photoUrl,
-          role,
+          uid: profile?.id || rawUser.id || rawUser.sub,
+          displayName: profile?.displayName || rawUser.name || rawUser.displayName || rawUser.email.split('@')[0],
+          email: profile?.email || rawUser.email,
+          photoURL: profile?.photoUrl || rawUser.image || rawUser.photoUrl,
+          role: profile?.role || 'STUDENT',
         }
         setUser(user)
         toast.success(`Welcome back, ${user.displayName}!`, { id: 'auth-redirect' })

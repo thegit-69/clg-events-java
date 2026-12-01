@@ -18,7 +18,8 @@ import NotificationToast from './components/ui/NotificationToast'
 import useAuthStore from './store/authStore'
 import useEventStore from './store/eventStore'
 import useNotificationStore from './store/notificationStore'
-import { getUserRole, onAuthChange } from './services/authService'
+import { onAuthChange } from './services/authService'
+import api from './services/api'
 import { fetchApprovedEvents, fetchNotifications } from './services/eventService'
 import { subscribeToUserNotifications } from './services/websocket'
 
@@ -34,20 +35,39 @@ function App() {
 
   // ── Auth state listener ────────────────────────────────────────────────────
   useEffect(() => {
-    const unsubscribe = onAuthChange((authUser) => {
-      if (authUser) {
+    let isMounted = true
+    const unsubscribe = onAuthChange(async (authUser) => {
+      if (!authUser) {
+        if (isMounted) setUser(null)
+        return
+      }
+
+      try {
+        const profile = await api.get('/auth/me')
+        if (!isMounted) return
+        setUser({
+          uid: profile?.id || authUser.uid,
+          displayName: profile?.displayName || authUser.displayName,
+          email: profile?.email || authUser.email,
+          photoURL: profile?.photoUrl || authUser.photoURL,
+          role: profile?.role || 'STUDENT',
+        })
+      } catch (err) {
+        console.warn('Failed to fetch user profile/role from backend:', err)
+        if (!isMounted) return
         setUser({
           uid: authUser.uid,
           displayName: authUser.displayName,
           email: authUser.email,
           photoURL: authUser.photoURL,
-          role: getUserRole(authUser.email),
+          role: 'STUDENT',
         })
-      } else {
-        setUser(null)
       }
     })
-    return () => unsubscribe()
+    return () => {
+      isMounted = false
+      unsubscribe()
+    }
   }, [setUser, setLoading])
 
   // ── Load approved events on mount & when auth state changes ───────────────

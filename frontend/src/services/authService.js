@@ -1,5 +1,4 @@
 import { authClient } from './authClient'
-import { SUPER_ADMIN_EMAIL } from '../utils/constants'
 
 const NEON_AUTH_URL = import.meta.env.VITE_NEON_AUTH_URL || 'https://ep-billowing-bread-azc1ckap.neonauth.c-3.ap-southeast-1.aws.neon.tech/neondb/auth'
 
@@ -115,13 +114,6 @@ export const getAuthToken = async () => {
   return null // Don't return stale token if fetch failed
 }
 
-export const getUserRole = (email) => {
-  if (!email) return 'STUDENT'
-  return email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()
-    ? 'super-admin'
-    : 'organizer'
-}
-
 // ── Auth State Listener ───────────────────────────────────────────────────────
 // Checks Neon Auth session on app load.
 // Uses Neon Auth's getSession() which reads the HttpOnly cookie on their domain.
@@ -171,22 +163,22 @@ export const onAuthChange = (callback) => {
       const rawUser = session?.data?.user || (session?.data?.email ? session.data : null)
 
       if (rawUser) {
-        const role = getUserRole(rawUser.email)
         const user = {
           uid: rawUser.id || rawUser.sub || rawUser.uid,
           id: rawUser.id || rawUser.sub || rawUser.uid,
           email: rawUser.email,
           displayName: rawUser.name || rawUser.displayName || rawUser.email.split('@')[0],
           photoURL: rawUser.image || rawUser.photoUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${rawUser.email}`,
-          role,
         }
         // User signed in — clear any previous logout flag
         sessionStorage.removeItem('campusevents_logged_out')
-        // Keep localStorage only as a display cache (not for auth headers anymore)
+        // Keep localStorage only as a display cache (not for auth headers or roles)
         localStorage.setItem('campusevents_user', JSON.stringify(user))
-        // Pre-warm the JWT cache so the first API call doesn't wait
-        getAuthToken().catch(() => {})
-        callback(user)
+        // Pre-warm the JWT cache so the first API call (/auth/me) doesn't wait
+        await getAuthToken().catch(() => null)
+        if (isMounted) {
+          callback(user)
+        }
         return
       }
 

@@ -44,7 +44,7 @@ app:
   neon:
     auth-base-url: ${NEON_AUTH_BASE_URL:}
   admin:
-    super-admin-email: ${SUPER_ADMIN_EMAIL:cdasarath2006@gmail.com}
+    super-admin-emails: ${SUPER_ADMIN_EMAILS:${SUPER_ADMIN_EMAIL:cdasarath2006@gmail.com}}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost:5174}
 
